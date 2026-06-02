@@ -22,9 +22,10 @@ import java.util.UUID;
 @Service
 public class ImageToPdfService {
 
-    @Value("${app.pdf.output-dir:data/output}")
     private String outputDir;
-
+    public ImageToPdfService(@Value("${app.pdf.output-dir:data/output}") String outputDir) {
+        this.outputDir = outputDir;
+    }
     public PdfResponse createPdf(PdfRequest request) throws IOException {
         validateRequest(request);
 
