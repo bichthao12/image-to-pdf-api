@@ -4,6 +4,7 @@ import com.example.imagetopdf.dto.CoordinateOrigin;
 import com.example.imagetopdf.dto.ImagePlacement;
 import com.example.imagetopdf.dto.PdfRequest;
 import com.example.imagetopdf.dto.PdfResponse;
+import com.example.imagetopdf.dto.PdfUnit;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -21,11 +22,16 @@ import java.util.UUID;
 @Service
 public class ImageToPdfService {
 
-    @Value("${app.pdf.output-dir}")
+    @Value("${app.pdf.output-dir:data/output}")
     private String outputDir;
 
     public PdfResponse createPdf(PdfRequest request) throws IOException {
         validateRequest(request);
+
+        PdfUnit unit = request.unit() == null ? PdfUnit.INCH : request.unit();
+
+        float pageWidthPt = toPoint(request.pageWidth(), unit);
+        float pageHeightPt = toPoint(request.pageHeight(), unit);
 
         String outputFileName = buildOutputFileName(request.outputFileName());
 
@@ -35,19 +41,38 @@ public class ImageToPdfService {
         Path outputPath = outputDirectory.resolve(outputFileName).normalize();
 
         try (PDDocument document = new PDDocument()) {
-            PDRectangle pageSize = new PDRectangle(
-                    request.pageWidth(),
-                    request.pageHeight()
-            );
 
-            PDPage page = new PDPage(pageSize);
+            PDPage page = new PDPage(new PDRectangle(pageWidthPt, pageHeightPt));
             document.addPage(page);
 
             try (PDPageContentStream contentStream = new PDPageContentStream(document, page)) {
-                for (int i = 0; i < request.images().size(); i++) {
-                    ImagePlacement item = request.images().get(i);
 
-                    validateImageItem(request, item, i);
+                List<ImagePlacement> images = request.images();
+
+                System.out.println("Total images: " + images.size());
+                System.out.println("Unit: " + unit);
+                System.out.println("Page size: " + request.pageWidth() + " x " + request.pageHeight() + " " + unit);
+                System.out.println("Page size in point: " + pageWidthPt + " x " + pageHeightPt);
+
+                for (int i = 0; i < images.size(); i++) {
+                    ImagePlacement item = images.get(i);
+
+                    validateImageItem(item, i);
+
+                    float xPt = toPoint(item.x(), unit);
+                    float yPt = toPoint(item.y(), unit);
+                    float widthPt = toPoint(item.width(), unit);
+                    float heightPt = toPoint(item.height(), unit);
+
+                    validateImagePosition(
+                            pageWidthPt,
+                            pageHeightPt,
+                            xPt,
+                            yPt,
+                            widthPt,
+                            heightPt,
+                            i
+                    );
 
                     Path imagePath = Path.of(item.imagePath()).normalize();
 
@@ -62,15 +87,27 @@ public class ImageToPdfService {
                             document
                     );
 
-                    float pdfX = item.x();
-                    float pdfY = convertY(request, item);
+                    float pdfX = xPt;
+                    float pdfY = convertYToPdfCoordinate(
+                            request.coordinateOrigin(),
+                            pageHeightPt,
+                            yPt,
+                            heightPt
+                    );
+
+                    System.out.println("Drawing image index = " + i);
+                    System.out.println("Path = " + imagePath.toAbsolutePath());
+                    System.out.println("Input x=" + item.x() + ", y=" + item.y()
+                            + ", width=" + item.width() + ", height=" + item.height() + " " + unit);
+                    System.out.println("PDF x=" + pdfX + ", y=" + pdfY
+                            + ", width=" + widthPt + ", height=" + heightPt + " pt");
 
                     contentStream.drawImage(
                             image,
                             pdfX,
                             pdfY,
-                            item.width(),
-                            item.height()
+                            widthPt,
+                            heightPt
                     );
                 }
             }
@@ -85,16 +122,93 @@ public class ImageToPdfService {
         );
     }
 
-    private float convertY(PdfRequest request, ImagePlacement item) {
-        CoordinateOrigin origin = request.coordinateOrigin() == null
-                ? CoordinateOrigin.TOP_LEFT
-                : request.coordinateOrigin();
-
-        if (origin == CoordinateOrigin.BOTTOM_LEFT) {
-            return item.y();
+    private float toPoint(float value, PdfUnit unit) {
+        if (unit == null || unit == PdfUnit.POINT) {
+            return value;
         }
 
-        return request.pageHeight() - item.y() - item.height();
+        return switch (unit) {
+            case INCH -> value * 72f;
+            case MM -> value * 72f / 25.4f;
+            case POINT -> value;
+        };
+    }
+
+    private float convertYToPdfCoordinate(
+            CoordinateOrigin coordinateOrigin,
+            float pageHeightPt,
+            float yPt,
+            float heightPt
+    ) {
+        CoordinateOrigin origin = coordinateOrigin == null
+                ? CoordinateOrigin.TOP_LEFT
+                : coordinateOrigin;
+
+        if (origin == CoordinateOrigin.BOTTOM_LEFT) {
+            return yPt;
+        }
+
+        // FE/canvas: gốc tọa độ ở trên-trái
+        // PDF: gốc tọa độ ở dưới-trái
+        return pageHeightPt - yPt - heightPt;
+    }
+
+    private void validateRequest(PdfRequest request) {
+        if (request == null) {
+            throw new IllegalArgumentException("Request must not be null");
+        }
+
+        if (request.pageWidth() <= 0 || request.pageHeight() <= 0) {
+            throw new IllegalArgumentException("pageWidth and pageHeight must be greater than 0");
+        }
+
+        if (request.images() == null || request.images().isEmpty()) {
+            throw new IllegalArgumentException("images must not be empty");
+        }
+    }
+
+    private void validateImageItem(ImagePlacement item, int index) {
+        if (item == null) {
+            throw new IllegalArgumentException("Image item at index " + index + " must not be null");
+        }
+
+        if (item.imagePath() == null || item.imagePath().isBlank()) {
+            throw new IllegalArgumentException("imagePath at index " + index + " must not be blank");
+        }
+
+        if (item.x() < 0 || item.y() < 0) {
+            throw new IllegalArgumentException("x and y at index " + index + " must be greater than or equal to 0");
+        }
+
+        if (item.width() <= 0 || item.height() <= 0) {
+            throw new IllegalArgumentException("width and height at index " + index + " must be greater than 0");
+        }
+    }
+
+    private void validateImagePosition(
+            float pageWidthPt,
+            float pageHeightPt,
+            float xPt,
+            float yPt,
+            float widthPt,
+            float heightPt,
+            int index
+    ) {
+        if (xPt + widthPt > pageWidthPt) {
+            throw new IllegalArgumentException(
+                    "Image at index " + index + " exceeds page width. "
+                            + "x + width = " + (xPt + widthPt)
+                            + " pt, pageWidth = " + pageWidthPt + " pt"
+            );
+        }
+
+        if (yPt + heightPt > pageHeightPt) {
+            throw new IllegalArgumentException(
+                    "Image at index " + index + " exceeds page height. "
+                            + "y + height = " + (yPt + heightPt)
+                            + " pt, pageHeight = " + pageHeightPt + " pt"
+            );
+        }
     }
 
     private String buildOutputFileName(String outputFileName) {
@@ -111,47 +225,5 @@ public class ImageToPdfService {
         }
 
         return fileName;
-    }
-
-    private void validateRequest(PdfRequest request) {
-        if (request == null) {
-            throw new IllegalArgumentException("Request must not be null");
-        }
-
-        if (request.pageWidth() <= 0 || request.pageHeight() <= 0) {
-            throw new IllegalArgumentException("pageWidth and pageHeight must be greater than 0");
-        }
-
-        List<ImagePlacement> images = request.images();
-
-        if (images == null || images.isEmpty()) {
-            throw new IllegalArgumentException("images must not be empty");
-        }
-    }
-
-    private void validateImageItem(PdfRequest request, ImagePlacement item, int index) {
-        if (item == null) {
-            throw new IllegalArgumentException("Image item at index " + index + " must not be null");
-        }
-
-        if (item.imagePath() == null || item.imagePath().isBlank()) {
-            throw new IllegalArgumentException("imagePath at index " + index + " must not be blank");
-        }
-
-        if (item.x() < 0 || item.y() < 0) {
-            throw new IllegalArgumentException("x and y at index " + index + " must be greater than or equal to 0");
-        }
-
-        if (item.width() <= 0 || item.height() <= 0) {
-            throw new IllegalArgumentException("width and height at index " + index + " must be greater than 0");
-        }
-
-        if (item.x() + item.width() > request.pageWidth()) {
-            throw new IllegalArgumentException("Image item at index " + index + " exceeds page width");
-        }
-
-        if (item.y() + item.height() > request.pageHeight()) {
-            throw new IllegalArgumentException("Image item at index " + index + " exceeds page height");
-        }
     }
 }
