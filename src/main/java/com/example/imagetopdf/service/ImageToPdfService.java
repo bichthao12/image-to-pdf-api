@@ -129,7 +129,7 @@ public class ImageToPdfService {
         return switch (unit) {
             case INCH -> value * 72f;
             case MM -> value * 72f / 25.4f;
-            case POINT -> value;
+            default -> throw new IllegalStateException("Unexpected value: " + unit);
         };
     }
 
