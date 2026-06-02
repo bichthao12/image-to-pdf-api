@@ -22,7 +22,7 @@ import java.util.UUID;
 @Service
 public class ImageToPdfService {
 
-    private String outputDir;
+    private final String outputDir;
     public ImageToPdfService(@Value("${app.pdf.output-dir:data/output}") String outputDir) {
         this.outputDir = outputDir;
     }
