@@ -87,7 +87,6 @@ public class ImageToPdfService {
                             document
                     );
 
-                    float pdfX = xPt;
                     float pdfY = convertYToPdfCoordinate(
                             request.coordinateOrigin(),
                             pageHeightPt,
@@ -99,12 +98,12 @@ public class ImageToPdfService {
                     System.out.println("Path = " + imagePath.toAbsolutePath());
                     System.out.println("Input x=" + item.x() + ", y=" + item.y()
                             + ", width=" + item.width() + ", height=" + item.height() + " " + unit);
-                    System.out.println("PDF x=" + pdfX + ", y=" + pdfY
+                    System.out.println("PDF x=" + xPt + ", y=" + pdfY
                             + ", width=" + widthPt + ", height=" + heightPt + " pt");
 
                     contentStream.drawImage(
                             image,
-                            pdfX,
+                            xPt,
                             pdfY,
                             widthPt,
                             heightPt
